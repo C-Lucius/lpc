@@ -6957,6 +6957,35 @@ class Component extends DCLogic {
       showOpenCasePlan: false, onOpenCasePlanFromChat: () => this.cpOpenFromChat(), openPlanLabel: T("Open my leave plan", "Abrir mi plan de permiso"),
     };
   }
+  estimateStart(text) {
+    clearTimeout(this._t);
+    const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() + 14);
+    const f = this.fmtDate(d);
+    this.chatStartPick(d);
+    this.setState(s => ({ draft: "", typing: true, chatStartActive: false, chatCalOpen: false, calMode: "due", messages: [...s.messages, { from: "user", kind: "text", text }] }));
+    this._t = setTimeout(() => {
+      this.setState(s => ({ typing: false, messages: [...s.messages, { from: "bot", kind: "text", text: this.tr("That's okay, an estimate is fine. I'll put **" + f + "** for now, and you can change it later.", "Está bien, una estimación es suficiente. Pondré **" + f + "** por ahora y puedes cambiarlo después.") }] }));
+      this._t = setTimeout(() => this.askEndDate(), 700);
+    }, 700);
+    return true;
+  }
+  estimateEnd(text) {
+    const st = this.parseDate(this.state.chatStart);
+    if (!st) return false;
+    clearTimeout(this._t);
+    const len = (this._said && this._said.len) || { n: 6, unit: "w" };
+    const e = new Date(st.getFullYear(), st.getMonth(), st.getDate());
+    if (len.unit === "d") e.setDate(e.getDate() + len.n); else if (len.unit === "w") e.setDate(e.getDate() + len.n * 7); else e.setMonth(e.getMonth() + len.n);
+    e.setDate(e.getDate() - 1);
+    const f = this.fmtDate(e);
+    this.chatEndPick(e);
+    this.setState(s => ({ draft: "", typing: true, chatEndActive: false, chatCalOpen: false, calMode: "due", messages: [...s.messages, { from: "user", kind: "text", text }] }));
+    this._t = setTimeout(() => {
+      this.setState(s => ({ typing: true, messages: [...s.messages, { from: "bot", kind: "text", text: this.tr("That's okay, an estimate is fine. I'll put **" + f + "** for now, and you can change it later.", "Está bien, una estimación es suficiente. Pondré **" + f + "** por ahora y puedes cambiarlo después.") }] }));
+      this._t = setTimeout(() => this.endChosen(true), 700);
+    }, 700);
+    return true;
+  }
   endOfTask(text) {
     const t = String(text || "");
     if (!(/^\s*(nothing else[,.]?\s*)?(please\s+)?(submit|send)\b/i.test(t) || /\bsubmit (my|the|this) (leave )?(request|plan)\b/i.test(t))) return false;
@@ -8004,6 +8033,8 @@ class Component extends DCLogic {
           guide("No problem. Your **doctor or midwife** can give you an estimated due date. A rough guess is fine for now, and you can change it later.");
           return;
         }
+        if (m.kind === "startdate" && !this._saidBlocked() && this.estimateStart(text)) return;
+        if (m.kind === "enddate" && !this._saidBlocked() && this.estimateEnd(text)) return;
         if (m.kind === "startdate" && this.skipStart) { this.skipStart(); swapUser("Skip, I'll add later"); return; }
         if ((m.kind === "enddate" || m.kind === "bondenddate") && this.skipEnd) {
           const before = (this.state.messages || []).length; this.skipEnd();
