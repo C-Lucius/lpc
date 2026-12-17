@@ -2541,7 +2541,7 @@ window.__resourceBlobs = {"./Leave-Planner.dc.html": new Blob(["<!DOCTYPE html>\
 </helmet>
 <div class="{{ phase3RootClass }}" style="min-height: calc(100vh - 76px); display: flex; flex-direction: column; font-family: 'Poppins', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; overflow-x: hidden; background: linear-gradient(180deg, rgba(222,240,242,0.7) 0%, rgba(255,255,255,0.7) 66.83%), #f5f9fa; color: #005f73;">
 
-  <div style="background: #075f76; height: 30px; display: flex; align-items: center; justify-content: flex-end; padding: 0 24px;">
+  <div style="background: #075f76; height: 30px; display: flex; align-items: center; justify-content: space-between; padding: 0 24px;"><span style="color: #ffffff; font-size: 12px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase;">Prototype</span>
     <button type="button" onClick="{{ onLogout }}" style="display: inline-flex; align-items: center; gap: 4px; background: transparent; border: none; padding: 0; color: #ffffff; font-family: inherit; font-size: 15px; font-weight: 400; cursor: pointer;">{{ navLogout }}<span class="mi" aria-hidden="true" style="font-size: 18px; line-height: 1; font-variation-settings: 'FILL' 1;">logout</span></button>
   </div>
 
@@ -5982,6 +5982,7 @@ class Component extends DCLogic {
 
   pick(opt, typedText) {
     clearTimeout(this._t);
+    if (this.endOfTask(typedText || (opt && opt.l))) return;
     if (opt.n === "oc_go") { this.setState({ screen: "myCases" }); if (typeof window !== "undefined") window.scrollTo(0, 0); return; }
     if (opt.n === "oc_new") { this._openCaseOk = true; const o = this._openCaseOpt; if (o) return this.pick(o, typedText || opt.l); return; }
     if (opt.n === "care_rel_familycare" && !this._openCaseOk && !this.state.viaPlanExplore) {
@@ -6956,7 +6957,60 @@ class Component extends DCLogic {
       showOpenCasePlan: false, onOpenCasePlanFromChat: () => this.cpOpenFromChat(), openPlanLabel: T("Open my leave plan", "Abrir mi plan de permiso"),
     };
   }
+  endOfTask(text) {
+    const t = String(text || "");
+    if (!(/^\s*(nothing else[,.]?\s*)?(please\s+)?(submit|send)\b/i.test(t) || /\bsubmit (my|the|this) (leave )?(request|plan)\b/i.test(t))) return false;
+    clearTimeout(this._t);
+    this.setState(s => ({ draft: "", typing: true, landingExit: false, messages: [...s.messages, { from: "user", kind: "text", text: t, _noConfirm: true }] }));
+    this._t = setTimeout(() => this.setState(s => ({ typing: false, messages: [...s.messages, { from: "bot", kind: "text", text: this.tr("You've reached the end of this task. This is just a prototype, so your request won't be submitted. Please go back to the form and answer the questions for this task.", "Llegaste al final de esta tarea. Esto es solo un prototipo, así que tu solicitud no se enviará. Vuelve al formulario y responde las preguntas de esta tarea.") }] })), 700);
+    return true;
+  }
+  captureSaid(text) {
+    try {
+      if (!(this.state.messages || []).length) this._said = {};
+      const sd = this._said = this._said || {};
+      const t = String(text || "").toLowerCase();
+      if (/\b(due|born|birth|delivery|baby|pregnan|adopt|foster)\b/.test(t)) return;
+      if (!/\b(per|each|every)\s+(week|month|day)\b|\b(a|an)\s+(week|month|day)\s+(a|per)\b|\bdays?\s+(a|per)\s+week\b|intermittent|here and there/.test(t)) {
+        const q = this.pcNum(t, "days?|weeks?|wks?|months?|mos?");
+        if (q) sd.len = { n: q.n, unit: /^d/.test(q.unit) ? "d" : (/^m/.test(q.unit) ? "m" : "w") };
+      }
+      const d = this.pcDateFrom(t, new Date());
+      if (d && !isNaN(d.getTime())) sd.start = d;
+    } catch (e) {}
+  }
+  _saidBlocked() {
+    return !!(this.state.editMode || this._inlineEdit || /maternity|pregnan|bonding|adoption|foster/i.test(this.state.chosenLeave || ""));
+  }
+  _saidApplyStart() {
+    const sd = this._said;
+    if (!sd || !sd.start || sd._startUsed || this._saidBlocked()) return false;
+    sd._startUsed = true;
+    const d = sd.start;
+    this.chatStartPick(d);
+    this.setState(s => ({ typing: false, chatStartActive: false, messages: [...s.messages, { from: "bot", kind: "text", text: this.tr("Got it. I have your time off **starting " + this.fmtDate(d) + "**, like you said. You can change this later.", "Entendido. Tengo tu tiempo libre **comenzando el " + this.fmtDate(d) + "**, como dijiste. Puedes cambiarlo después.") }] }));
+    this._t = setTimeout(() => this.askEndDate(), 680);
+    return true;
+  }
+  _saidApplyEnd(bonding) {
+    const sd = this._said;
+    if (!sd || !sd.len || sd._endUsed || bonding || this._saidBlocked()) return false;
+    const st = this.parseDate(this.state.chatStart);
+    if (!st) return false;
+    sd._endUsed = true;
+    const e = new Date(st.getFullYear(), st.getMonth(), st.getDate());
+    if (sd.len.unit === "d") e.setDate(e.getDate() + sd.len.n); else if (sd.len.unit === "w") e.setDate(e.getDate() + sd.len.n * 7); else e.setMonth(e.getMonth() + sd.len.n);
+    e.setDate(e.getDate() - 1);
+    const unitEn = sd.len.unit === "d" ? "day" : (sd.len.unit === "w" ? "week" : "month");
+    const unitEs = sd.len.unit === "d" ? "día" : (sd.len.unit === "w" ? "semana" : "mes");
+    const plural = sd.len.n === 1 ? "" : (sd.len.unit === "m" && !/^m/.test(unitEs) ? "" : "s");
+    this.chatEndPick(e);
+    this.setState(s => ({ typing: true, messages: [...s.messages, { from: "bot", kind: "text", text: this.tr("And I have it **ending " + this.fmtDate(e) + "**, about " + sd.len.n + " " + unitEn + plural + " from your start. You can change this later.", "Y lo tengo **terminando el " + this.fmtDate(e) + "**, unas " + sd.len.n + " " + unitEs + (sd.len.n === 1 ? "" : (unitEs === "mes" ? "es" : "s")) + " desde tu inicio. Puedes cambiarlo después.") }] }));
+    this._t = setTimeout(() => this.endChosen(true), 700);
+    return true;
+  }
   askStartDate(note) {
+    if (this._saidApplyStart()) return;
     this.setState(s => ({ typing: false, calMode: "start", pickerMonth: null, chatStartActive: true, messages: [...s.messages, { from: "bot", kind: "startdate", text: "When do you need your **time off to start**?" }] }));
   }
   chatStartPick(d) {
@@ -7198,6 +7252,7 @@ class Component extends DCLogic {
   askSchedCards() {    this.setState(s => ({ typing: false, messages: [...s.messages, { from: "bot", kind: "schedcards", text: "Which describes **how you'll be taking this time off**?" }] }));
   }
   askEndDate(bonding) {
+    if (this._saidApplyEnd(bonding)) return;
     this.setState(s => ({ typing: false, calMode: "end", chatEndActive: true, messages: [...s.messages, { from: "bot", kind: "enddate", text: bonding ? "Including your Bonding Leave, when would you like your **time off to end**?" : "When would you like your **time off to end**?" }] }));
   }
   chatEndPick(d) {
@@ -7772,6 +7827,8 @@ class Component extends DCLogic {
   }
 
   submitRequest() {
+    this.showToast(this.tr("You've reached the end of this task. This is just a prototype, so your request won't be submitted.", "Llegaste al final de esta tarea. Esto es solo un prototipo, así que tu solicitud no se enviará."), this.tr("End of task", "Fin de la tarea"));
+    return;
     if (this.state.draftSubmitId) this.setState(s => ({ drafts: (s.drafts || []).filter(d => d.id !== s.draftSubmitId), draftSubmitId: null }));
     clearTimeout(this._toastT);
     if (this.state.errorDemo) {
@@ -7849,6 +7906,8 @@ class Component extends DCLogic {
     if (this.state.chatEnded) { return; }
     const text = (this.state.draft || "").trim();
     if (!text) return;
+    this.captureSaid(text);
+    if (this.endOfTask(text)) return;
     if (this._awaitNote) {
       this._awaitNote = false; clearTimeout(this._t);
       this.setState(s => ({ cmNote: text, draft: "", typing: true, messages: [...s.messages.map(m => m._reask ? Object.assign({}, m, { _reask: false }) : m), { from: "user", text, _note: true }] }));
@@ -8448,7 +8507,7 @@ class Component extends DCLogic {
         if (se) { this.setState({ draft: "" }); return this.applyStartAndEnd(se, text); }
       }
       if (k === "duedate" || k === "startdate" || k === "enddate" || k === "bondstartdate" || k === "bondenddate") {
-        const r = this.parseLoose(text);
+        const r = this.parseLoose(text, (k === "enddate" || k === "bondenddate") ? this.parseDate(k === "enddate" ? this.state.chatStart : (this.state.chatBondStart || this.state.chatStart)) : null);
         if (r && r.d) {
           const d = r.d;
           this.setState({ draft: "" });
@@ -8547,7 +8606,7 @@ class Component extends DCLogic {
           }
         }
         else {
-          this.setState(s => ({ typing: false, messages: [...s.messages, { from: "bot", kind: "canthelp", text: pending ? "That doesn't seem to answer the question. Could you try again?" : "That's a bit outside what I can help with here. A leave specialist can dig into anything I can't." }] }));
+          this.setState(s => ({ typing: false, messages: [...s.messages, { from: "bot", kind: "canthelp", text: pending ? "That doesn't seem to answer the question. Could you try again?" : this.tr("This is just a prototype, so I can't help with that yet.", "Esto es solo un prototipo, así que todavía no puedo ayudar con eso.") }] }));
           if (pending) { const pq = pending.kind === "options" ? { ...pending, text: "Which of these fits best?" } : pending; this.setState({ typing: true }); this._t = setTimeout(() => this.setState(s => ({ typing: false, messages: [...s.messages, pq] })), 770); }
         }
       };
@@ -8557,7 +8616,7 @@ class Component extends DCLogic {
     }
     const after = () => {
       if (node.opts) this.setState(s => ({ typing: false, messages: [...s.messages, { from: "bot", kind: "options", text: "I want to make sure I point you to the right benefit — which of these fits best?", opts: node.opts }] }));
-      else this.setState(s => ({ typing: false, messages: [...s.messages, { from: "bot", kind: "canthelp", text: "I don't think I understood that. Could you answer the question another way?" }] }));
+      else this.setState(s => ({ typing: false, messages: [...s.messages, { from: "bot", kind: "canthelp", text: this.tr("This is just a prototype, so I can't help with that yet.", "Esto es solo un prototipo, así que todavía no puedo ayudar con eso.") }] }));
     };
     const go = () => {
       this.setState(s => ({ typing: true, draft: "", landingExit: false, messages: [...s.messages, { from: "user", text }] }));
@@ -8649,7 +8708,7 @@ class Component extends DCLogic {
     const r = this.parseLoose(str);
     return r ? r.d : null;
   }
-  parseLoose(str) {
+  parseLoose(str, ref) {
     const s = String(str || "").trim().toLowerCase();
     if (!s) return null;
     const today = new Date(); today.setHours(0,0,0,0);
@@ -8658,6 +8717,20 @@ class Component extends DCLogic {
     const mk = (y, m, day) => { const dt = new Date(y, m, day); return isNaN(dt.getTime()) ? null : dt; };
     const futureYear = (m, day) => { let y = yr; const dt = new Date(y, m, day); if (dt < today) y += 1; return y; };
 
+    if (ref instanceof Date && !isNaN(ref.getTime())) {
+      const wn = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, couple: 2, few: 3 };
+      const hasDate = /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b|\d{1,2}[\/\-.]\d{1,2}/.test(s);
+      const dm = hasDate ? null : /\b(\d+|an?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|couple|few)\s*(?:more\s+)?(days?|we?e?ks?|wks?|months?|mos?)\b/.exec(s);
+      if (dm) {
+        const n = /^\d+$/.test(dm[1]) ? +dm[1] : wn[dm[1]];
+        const d = new Date(ref.getFullYear(), ref.getMonth(), ref.getDate());
+        if (/^d/.test(dm[2])) d.setDate(d.getDate() + n);
+        else if (/^w/.test(dm[2])) d.setDate(d.getDate() + n * 7);
+        else d.setMonth(d.getMonth() + n);
+        d.setDate(d.getDate() - 1);
+        return { d, note: /^m/.test(dm[2]) };
+      }
+    }
     if (/^(today|now|asap|right away|immediately)$/.test(s)) return { d: today };
     if (/^tomorrow$/.test(s)) { const d = new Date(today); d.setDate(d.getDate()+1); return { d }; }
     if (/^next week$/.test(s)) { const d = new Date(today); d.setDate(d.getDate()+7); return { d }; }
@@ -10970,6 +11043,22 @@ class Component extends DCLogic {
     };
   }
 }
+</script>
+<script>
+(function () {
+  var T = ["Changes here don’t impact your actual eligibility.", "Changes here don't impact your actual eligibility."];
+  function paint() {
+    try {
+      var all = document.querySelectorAll("span");
+      for (var i = 0; i < all.length; i++) {
+        var el = all[i];
+        if (el.children.length === 0 && T.indexOf((el.textContent || "").trim()) >= 0 && el.style.color !== "rgb(154, 74, 11)") el.style.color = "#9a4a0b";
+      }
+    } catch (e) {}
+  }
+  try { new MutationObserver(paint).observe(document.documentElement, { childList: true, subtree: true, characterData: true }); } catch (e) {}
+  paint();
+})();
 </script>
 </body>
 </html>
